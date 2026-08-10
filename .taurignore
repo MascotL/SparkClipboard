@@ -1,0 +1,3 @@
+# 便携版运行时数据；开发期不应触发 Tauri/Rust 源码监听。
+Data/
+.portable-data/

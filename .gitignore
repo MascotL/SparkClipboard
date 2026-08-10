@@ -1,0 +1,44 @@
+bin/
+obj/
+.dotnet-home/
+.local-data/
+.vs/
+.vscode/
+*.user
+*.suo
+
+# 本地运行数据
+.portable-data/
+
+# 运行数据
+Data/
+
+# 本地临时归档（例如 AI 协作过程文档）
+/.temp/
+
+# 外部参考副本
+artifacts/
+
+# 前端依赖与构建产物
+node_modules/
+dist/
+target/
+.build-verify/
+.vite/
+*.tsbuildinfo
+
+# Tauri 生成文件
+/client/src-tauri/gen/
+
+# 临时测试产物
+.syntax-check/
+TestResults/
+coverage/
+
+# 本地环境、日志和系统文件
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db

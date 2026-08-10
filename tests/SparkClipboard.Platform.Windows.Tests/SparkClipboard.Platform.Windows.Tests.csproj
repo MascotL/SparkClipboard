@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SparkClipboard.Core\SparkClipboard.Core.csproj" />
+    <ProjectReference Include="..\..\src\SparkClipboard.Platform.Windows\SparkClipboard.Platform.Windows.csproj" />
+    <ProjectReference Include="..\..\src\SparkClipboard.Worker\SparkClipboard.Worker.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

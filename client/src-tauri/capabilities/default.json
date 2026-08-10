@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "SparkClipboard desktop window permissions",
+  "windows": ["main", "clipboard", "tray-menu", "clipboard-context-menu"],
+  "permissions": ["core:default", "core:webview:deny-internal-toggle-devtools", "core:window:allow-show", "core:window:allow-hide", "core:window:allow-close", "core:window:allow-minimize", "core:window:allow-set-focus", "core:window:allow-start-dragging", "core:window:allow-start-resize-dragging"]
+}

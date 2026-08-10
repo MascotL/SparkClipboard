@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SparkClipboard",
+  "version": "0.1.0",
+  "identifier": "com.sparkclipboard.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:45173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "SparkClipboard", "url": "index.html", "width": 950, "height": 620, "minWidth": 900, "minHeight": 620, "maxWidth": 1200, "maxHeight": 800, "resizable": true, "maximizable": false, "decorations": false, "transparent": true, "shadow": false },
+      { "label": "clipboard", "title": "SparkClipboard", "url": "clipboard.html", "width": 330, "height": 500, "minWidth": 280, "minHeight": 320, "resizable": true, "maximizable": false, "minimizable": false, "decorations": false, "transparent": true, "shadow": false, "visible": false, "skipTaskbar": true, "alwaysOnTop": true },
+      { "label": "tray-menu", "title": "SparkClipboard", "url": "tray-menu.html", "width": 64, "height": 64, "decorations": false, "transparent": true, "shadow": false, "visible": false, "resizable": false, "maximizable": false, "minimizable": false, "skipTaskbar": true, "alwaysOnTop": true }
+    ],
+    "security": { "capabilities": ["default"] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "nsis",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}
