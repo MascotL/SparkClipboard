@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <StartupObject>SparkClipboard.Worker.Program</StartupObject>
     <ImplicitUsings>enable</ImplicitUsings>

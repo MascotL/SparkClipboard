@@ -6,6 +6,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -18,6 +21,9 @@ use crate::worker_protocol::{build_request, decode_frame, encode_frame, MAX_FRAM
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\SparkClipboard.Worker.v1";
 const CONNECT_RETRY_MS: [u64; 7] = [100, 200, 400, 800, 1600, 2000, 2000];
 const WORKER_LAUNCH_COOLDOWN_MS: u64 = 5_000;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Default)]
 struct WorkerEventCursor {
@@ -280,6 +286,7 @@ impl WorkerClient {
         let executable = worker_executable_path();
         if !executable.is_file() { return; }
         let _ = Command::new(executable)
+            .creation_flags(CREATE_NO_WINDOW)
             .arg("--pipe-name")
             .arg(self.pipe_name.trim_start_matches(r"\\.\pipe\"))
             .arg("--parent-pid")
