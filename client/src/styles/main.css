@@ -1408,6 +1408,18 @@ kbd {
   align-items: center;
 }
 
+.emoji-empty-state {
+  position: absolute;
+  left: 0;
+  right: 4px;
+  display: flex;
+  height: 34px;
+  align-items: center;
+  padding: 0 4px;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
 .emoji-grid-card {
   display: grid;
   width: 100%;
