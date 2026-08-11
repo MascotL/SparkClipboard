@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test:communication": "node --test src/communication/clipboard/*.test.mjs src/communication/desktop/*.test.mjs",
+    "test:recent-characters": "node --test src/features/character/recent-character-store.test.mjs",
     "check:window-resize": "node scripts/check-window-resize.mjs",
     "check:native-frame": "npm run check:window-resize",
     "tauri": "tauri"

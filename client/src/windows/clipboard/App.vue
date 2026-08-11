@@ -60,6 +60,13 @@
                 {{ row.label }}
               </div>
               <div
+                v-else-if="row.type === 'empty'"
+                class="emoji-empty-state"
+                :style="{ transform: `translateY(${row.offset}px)` }"
+              >
+                {{ row.label }}
+              </div>
+              <div
                 v-else
                 class="emoji-grid-row"
                 :style="{
@@ -161,6 +168,7 @@ import { createRetargetableScroller, getRevealTarget } from '@/lib/keyboard-scro
 import { clipboardTooltipCoordinator } from '@/lib/tooltip-coordinator'
 import { clipboardCommunication } from '@/communication/clipboard'
 import { desktopCommunication } from '@/communication/desktop'
+import { createRecentCharacterStore } from '@/features/character/recent-character-store.js'
 import { emojiLoader } from '@/features/emoji/emoji-loader.js'
 import { useClipboardHistory } from './composables/useClipboardHistory.js'
 import { useForegroundHistoryRefresh } from './composables/useForegroundHistoryRefresh.js'
@@ -225,6 +233,10 @@ const historyListAtTop = ref(true)
 let historyRefreshPending = false
 let contextMenuDismissedAt = 0
 const emojiSectionMode = ref('emoji')
+const recentCharacterStore = createRecentCharacterStore()
+const initialRecentCharacters = recentCharacterStore.load()
+const recentEmojiIds = ref(initialRecentCharacters.emoji)
+const recentSymbolIds = ref(initialRecentCharacters.symbol)
 const emojiResourceState = ref(emojiLoader.getState())
 const emojiResourcesReady = computed(() => emojiResourceState.value.ready)
 const emojiResourcesFailed = computed(() =>
@@ -473,48 +485,6 @@ const emojiGroupConfig = {
   flags: { label: '旗帜', icon: flagLine }
 }
 
-const commonRecentHexcodes = [
-  '1F600',
-  '1F602',
-  '1F44D',
-  '2764-FE0F',
-  '1F64F',
-  '2705',
-  '1F389',
-  '1F525',
-  '1F60A',
-  '1F914',
-  '1F44F',
-  '1F44C',
-  '1F680',
-  '1F4A1',
-  '26A0-FE0F',
-  '1F4AF',
-  '1F60D',
-  '1F609',
-  '1F44B',
-  '1F91D',
-  '1F4CC',
-  '1F4CB',
-  '1F512',
-  '1F511',
-  '1F4BB',
-  '1F4F1',
-  '1F37A',
-  '2615',
-  '1F355',
-  '1F3C6',
-  '1F3AF',
-  '1F449',
-  '2B05-FE0F',
-  '27A1-FE0F',
-  '2753',
-  '2757',
-  '1F514',
-  '1F515',
-  '1F30D',
-  '1F3F3-FE0F'
-]
 
 const formatCodepoints = (value) =>
   Array.from(value)
@@ -591,12 +561,35 @@ const symbolGroups = [
   ])
 ]
 
+const applyRecentCharacterState = (state) => {
+  recentEmojiIds.value = state.emoji
+  recentSymbolIds.value = state.symbol
+}
+
+const recordRecentCharacter = (character) => {
+  const kind = character?.kind
+  const sourceId = character?.sourceId ?? character?.id
+  if (!['emoji', 'symbol'].includes(kind) || !sourceId) return
+
+  applyRecentCharacterState(recentCharacterStore.record(kind, sourceId))
+  if (activeEmojiCategory.value === 'recent') {
+    const recentItem = activeCharacterGroups.value
+      .find((group) => group.value === 'recent')
+      ?.items.find((item) => item.sourceId === sourceId)
+    if (recentItem) selectedEmojiId.value = recentItem.id
+  }
+}
+
 const syncEmojiResources = (state) => {
   emojiResourceState.value = state
   const data = emojiLoader.getData()
   if (data) {
     emojiDataSet.value = data.emojiData
     emojiMessageSet.value = data.emojiMessages
+    applyRecentCharacterState(recentCharacterStore.prune(
+      'emoji',
+      data.emojiData.map((emoji) => emoji.hexcode)
+    ))
   }
 
   if (state.data.state === 'ready' && activeTab.value === 'emoji') {
@@ -628,14 +621,20 @@ const emojiByHexcode = computed(() =>
   new Map(normalizedEmoji.value.map((emoji) => [emoji.id, emoji]))
 )
 
+const symbolById = computed(() =>
+  new Map(symbolGroups.flatMap((group) => group.items).map((symbol) => [symbol.id, symbol]))
+)
+
 const recentEmojiItems = computed(() =>
-  commonRecentHexcodes
-    .map((hexcode) => emojiByHexcode.value.get(hexcode))
+  recentEmojiIds.value
+    .map((id) => emojiByHexcode.value.get(id))
     .filter(Boolean)
 )
 
 const recentSymbolItems = computed(() =>
-  symbolGroups.flatMap((group) => group.items).slice(0, 48)
+  recentSymbolIds.value
+    .map((id) => symbolById.value.get(id))
+    .filter(Boolean)
 )
 
 const recentVisibleRowCount = computed(() => {
@@ -825,6 +824,19 @@ const emojiRows = computed(() => {
     }]
 
     offset += EMOJI_HEADER_HEIGHT
+
+    if (group.value === 'recent' && group.items.length === 0) {
+      rows.push({
+        id: `${group.value}-empty`,
+        type: 'empty',
+        value: group.value,
+        label: '暂无最近使用',
+        offset,
+        height: EMOJI_ROW_HEIGHT
+      })
+      offset += EMOJI_ROW_HEIGHT
+      return rows
+    }
 
     for (let index = 0; index < group.items.length; index += emojiColumnCount.value) {
       rows.push({
@@ -1042,6 +1054,10 @@ watch([activeTab, debouncedKeyword, emojiSectionMode], () => {
 
 onMounted(async () => {
   unlistenEmojiResources = emojiLoader.subscribe(syncEmojiResources)
+  applyRecentCharacterState(recentCharacterStore.prune(
+    'symbol',
+    symbolGroups.flatMap((group) => group.items).map((symbol) => symbol.id)
+  ))
   activateForegroundHistoryRefresh()
   await nextTick()
   await new Promise((resolve) => window.requestAnimationFrame(resolve))
@@ -1569,6 +1585,7 @@ const handleEmojiClick = async (emoji) => {
   if (!emoji?.value) return
   try {
     await clipboardCommunication.window.pasteText(emoji.value)
+    recordRecentCharacter(emoji)
   } catch (error) {
     // The panel stays open when the native paste cannot complete, so the user
     // can retry or dismiss manually.
