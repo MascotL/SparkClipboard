@@ -74,14 +74,16 @@
                   gridTemplateColumns: `repeat(${emojiColumnCount}, minmax(${EMOJI_CELL_MIN_SIZE}px, 1fr))`
                 }"
               >
-                <CharacterCell
-                  v-for="emoji in row.items"
-                  :key="emoji.id"
-                  :item="emoji"
-                  :render-character="emoji.kind === 'symbol' || emojiResourcesReady"
-                  :selected="emojiFocusRegion === 'grid' && selectedEmojiId === emoji.id"
-                  @select="handleEmojiClick"
-                />
+                <template v-for="(emoji, index) in row.items" :key="emoji?.id ?? `empty-${row.id}-${index}`">
+                  <CharacterCell
+                    v-if="emoji"
+                    :item="emoji"
+                    :render-character="emoji.kind === 'symbol' || emojiResourcesReady"
+                    :selected="emojiFocusRegion === 'grid' && selectedEmojiId === emoji.id"
+                    @select="handleEmojiClick"
+                  />
+                  <span v-else class="emoji-grid-placeholder" aria-hidden="true" />
+                </template>
               </div>
             </template>
           </div>
@@ -169,6 +171,9 @@ import { clipboardTooltipCoordinator } from '@/lib/tooltip-coordinator'
 import { clipboardCommunication } from '@/communication/clipboard'
 import { desktopCommunication } from '@/communication/desktop'
 import { createRecentCharacterStore } from '@/features/character/recent-character-store.js'
+import { createCharacterLayoutUnits, createCharacterLayoutRows, filterCharacterLayoutUnits } from '@/features/character/character-layout.js'
+import { loadCharacterIcons } from '@/features/character/icon-loader.js'
+import symbolData from '@/features/character/symbol-data.json'
 import { emojiLoader } from '@/features/emoji/emoji-loader.js'
 import { useClipboardHistory } from './composables/useClipboardHistory.js'
 import { useForegroundHistoryRefresh } from './composables/useForegroundHistoryRefresh.js'
@@ -182,36 +187,13 @@ import ClipboardToolbar from './components/ClipboardToolbar.vue'
 import CharacterCategoryRail from './components/character/CharacterCategoryRail.vue'
 import CharacterCell from './components/character/CharacterCell.vue'
 import CharacterTooltip from './components/character/CharacterTooltip.vue'
-import dogLine from '@iconify-icons/mingcute/dog-line'
 import deleteLine from '@iconify-icons/mingcute/delete-2-line'
 import exitLine from '@iconify-icons/mingcute/exit-line'
 import emojiFill from '@iconify-icons/mingcute/emoji-fill'
 import emojiLine from '@iconify-icons/mingcute/emoji-line'
-import eyeglassLine from '@iconify-icons/mingcute/eyeglass-line'
-import flagLine from '@iconify-icons/mingcute/flag-1-line'
-import flowerLine from '@iconify-icons/mingcute/flower-2-line'
-import fontLine from '@iconify-icons/mingcute/font-line'
-import formulaLine from '@iconify-icons/mingcute/formula-line'
-import gameLine from '@iconify-icons/mingcute/game-2-line'
-import happyLine from '@iconify-icons/mingcute/happy-line'
-import handLine from '@iconify-icons/mingcute/hand-line'
 import hashtagLine from '@iconify-icons/mingcute/hashtag-line'
-import keyboardLine from '@iconify-icons/mingcute/keyboard-line'
-import magicLine from '@iconify-icons/mingcute/magic-2-line'
-import numbersLine from '@iconify-icons/mingcute/numbers-09-sort-ascending-line'
-import omegaLine from '@iconify-icons/mingcute/omega-line'
-import paletteLine from '@iconify-icons/mingcute/palette-line'
-import parenthesesLine from '@iconify-icons/mingcute/parentheses-line'
-import pumpkinLine from '@iconify-icons/mingcute/pumpkin-lantern-line'
-import restaurantLine from '@iconify-icons/mingcute/fork-knife-line'
 import starFill from '@iconify-icons/mingcute/star-fill'
 import starLine from '@iconify-icons/mingcute/star-line'
-import timeLine from '@iconify-icons/mingcute/time-line'
-import translateLine from '@iconify-icons/mingcute/translate-line'
-import travelLine from '@iconify-icons/mingcute/airplane-line'
-import bookLine from '@iconify-icons/mingcute/book-line'
-import currencyLine from '@iconify-icons/mingcute/currency-dollar-line'
-import arrowLine from '@iconify-icons/mingcute/arrow-right-line'
 
 const activeTab = ref('clipboard')
 const hideOnFocusLoss = ref(true)
@@ -267,7 +249,6 @@ let unlistenConnectionResynced
 let unlistenEmojiResources
 let emojiNavigationFrame = 0
 let emojiNavigationTarget = null
-let emojiCategoryFollowTimer = 0
 const directionalKeyRepeatGate = createRepeatGate(58)
 
 const reportClipboardSubscriptionFailure = (name, error) => {
@@ -471,20 +452,46 @@ const emojiSectionModes = [
   { value: 'symbol', label: '符号', icon: hashtagLine }
 ]
 
-const emojiGroupConfig = {
-  recent: { label: '最近使用', icon: timeLine },
-  'smileys-emotion': { label: '笑脸与情绪', icon: emojiLine },
-  'people-body': { label: '人物与手势', icon: handLine },
-  component: { label: '组件', icon: paletteLine },
-  'animals-nature': { label: '动物与自然', icon: dogLine },
-  'food-drink': { label: '食物与饮品', icon: restaurantLine },
-  'travel-places': { label: '旅行与地点', icon: travelLine },
-  activities: { label: '活动', icon: pumpkinLine },
-  objects: { label: '物品', icon: eyeglassLine },
-  symbols: { label: '符号', icon: omegaLine },
-  flags: { label: '旗帜', icon: flagLine }
+const emojiIconFallbacks = {
+  recent: emojiLine,
+  'smileys-emotion': emojiLine,
+  'people-body': emojiLine,
+  component: emojiLine,
+  'animals-nature': emojiLine,
+  'food-drink': emojiLine,
+  'travel-places': emojiLine,
+  activities: emojiLine,
+  objects: emojiLine,
+  symbols: emojiLine,
+  flags: emojiLine
 }
 
+const characterIconState = reactive({})
+const symbolGroupConfig = Object.fromEntries(
+  symbolData.groups.map((group) => [group.value, group])
+)
+const emojiGroupLabelConfig = Object.fromEntries(
+  symbolData.emojiGroups.map((group) => [group.value, group])
+)
+
+const getConfiguredGroupLabel = (section, value, fallback = '') => {
+  const config = section === 'symbol'
+    ? symbolGroupConfig[value]
+    : emojiGroupLabelConfig[value]
+
+  return config?.label ?? fallback
+}
+
+const emojiGroupConfig = reactive(Object.fromEntries(
+  symbolData.emojiGroups.map((group) => [
+    group.value,
+    {
+      ...group,
+      iconName: group.icon,
+      icon: emojiIconFallbacks[group.value] ?? emojiLine
+    }
+  ])
+))
 
 const formatCodepoints = (value) =>
   Array.from(value)
@@ -502,64 +509,84 @@ const normalizeEmoji = (emoji) => ({
   searchText: [emoji.unicode, emoji.label, ...(emoji.tags ?? [])].join(' ').toLowerCase()
 })
 
-const createSymbol = (value, label) => ({
-  id: `symbol-${formatCodepoints(value).replaceAll(' ', '-')}`,
-  value,
-  label,
-  tags: [],
-  kind: 'symbol',
-  codepoint: formatCodepoints(value),
-  searchText: [value, label, formatCodepoints(value)].join(' ').toLowerCase()
-})
+const createSymbol = (item) => {
+  const codepoint = formatCodepoints(item.value)
 
-const createSymbolGroup = (value, label, icon, entries) => ({
-  value,
-  label,
-  icon,
-  items: entries.map(([symbol, name]) => createSymbol(symbol, name))
-})
+  return {
+    id: `symbol-${codepoint.replaceAll(' ', '-')}`,
+    value: item.value,
+    label: item.label,
+    width: item.width,
+    tags: [],
+    kind: 'symbol',
+    codepoint,
+    searchText: [item.value, item.label, codepoint].join(' ').toLowerCase()
+  }
+}
 
-const symbolGroups = [
-  createSymbolGroup('zh-punctuation', '中文常见标点符号', keyboardLine, [
-    ['，', '中文逗号'], ['。', '中文句号'], ['、', '顿号'], ['；', '中文分号'], ['：', '中文冒号'], ['？', '中文问号'], ['！', '中文感叹号'], ['“', '左双引号'], ['”', '右双引号'], ['‘', '左单引号'], ['’', '右单引号'], ['《', '左书名号'], ['》', '右书名号'], ['（', '左圆括号'], ['）', '右圆括号'], ['—', '破折号'], ['…', '省略号'], ['·', '间隔号']
-  ]),
-  createSymbolGroup('en-punctuation', '英文常见标点符号', fontLine, [
-    [',', '英文逗号'], ['.', '英文句号'], [';', '英文分号'], [':', '英文冒号'], ['?', '英文问号'], ['!', '英文感叹号'], ['"', '双引号'], ["'", '单引号'], ['-', '连字符'], ['_', '下划线'], ['/', '斜杠'], ['\\', '反斜杠'], ['@', 'At 符号'], ['&', '与号'], ['*', '星号'], ['#', '井号'], ['%', '百分号'], ['~', '波浪号']
-  ]),
-  createSymbolGroup('brackets', '各种括号', parenthesesLine, [
-    ['(', '左圆括号'], [')', '右圆括号'], ['[', '左方括号'], [']', '右方括号'], ['{', '左花括号'], ['}', '右花括号'], ['〈', '左尖括号'], ['〉', '右尖括号'], ['「', '左直角引号'], ['」', '右直角引号'], ['『', '左双直角引号'], ['』', '右双直角引号'], ['【', '左黑方括号'], ['】', '右黑方括号'], ['〔', '左龟甲括号'], ['〕', '右龟甲括号']
-  ]),
-  createSymbolGroup('currency', '货币符号', currencyLine, [
-    ['¥', '人民币符号'], ['$', '美元符号'], ['€', '欧元符号'], ['£', '英镑符号'], ['₩', '韩元符号'], ['₽', '卢布符号'], ['₹', '印度卢比符号'], ['₺', '土耳其里拉符号'], ['₫', '越南盾符号'], ['₿', '比特币符号'], ['¢', '分币符号'], ['¤', '通用货币符号']
-  ]),
-  createSymbolGroup('math', '数学符号', formulaLine, [
-    ['+', '加号'], ['−', '减号'], ['×', '乘号'], ['÷', '除号'], ['=', '等号'], ['≠', '不等号'], ['≈', '约等于'], ['≤', '小于等于'], ['≥', '大于等于'], ['∞', '无穷大'], ['√', '平方根'], ['∑', '求和'], ['∏', '连乘'], ['∫', '积分'], ['∂', '偏微分'], ['π', '圆周率'], ['°', '度'], ['‰', '千分号']
-  ]),
-  createSymbolGroup('arrows', '箭头符号', arrowLine, [
-    ['←', '左箭头'], ['↑', '上箭头'], ['→', '右箭头'], ['↓', '下箭头'], ['↔', '左右箭头'], ['↕', '上下箭头'], ['↖', '左上箭头'], ['↗', '右上箭头'], ['↘', '右下箭头'], ['↙', '左下箭头'], ['⇒', '双线右箭头'], ['⇐', '双线左箭头'], ['⇑', '双线上箭头'], ['⇓', '双线下箭头'], ['➜', '粗右箭头'], ['➤', '箭头指示']
-  ]),
-  createSymbolGroup('serial', '序号', numbersLine, [
-    ['①', '圆圈数字一'], ['②', '圆圈数字二'], ['③', '圆圈数字三'], ['④', '圆圈数字四'], ['⑤', '圆圈数字五'], ['⑥', '圆圈数字六'], ['⑦', '圆圈数字七'], ['⑧', '圆圈数字八'], ['⑨', '圆圈数字九'], ['⑩', '圆圈数字十'], ['Ⅰ', '罗马数字一'], ['Ⅱ', '罗马数字二'], ['Ⅲ', '罗马数字三'], ['Ⅳ', '罗马数字四'], ['Ⅴ', '罗马数字五'], ['Ⅵ', '罗马数字六']
-  ]),
-  createSymbolGroup('pinyin', '拼音注音', translateLine, [
-    ['ā', '拼音 a 一声'], ['á', '拼音 a 二声'], ['ǎ', '拼音 a 三声'], ['à', '拼音 a 四声'], ['ē', '拼音 e 一声'], ['é', '拼音 e 二声'], ['ě', '拼音 e 三声'], ['è', '拼音 e 四声'], ['ī', '拼音 i 一声'], ['í', '拼音 i 二声'], ['ǐ', '拼音 i 三声'], ['ì', '拼音 i 四声'], ['ō', '拼音 o 一声'], ['ó', '拼音 o 二声'], ['ǒ', '拼音 o 三声'], ['ò', '拼音 o 四声'], ['ū', '拼音 u 一声'], ['ǘ', '拼音 ü 二声']
-  ]),
-  createSymbolGroup('bopomofo', '注音', keyboardLine, [
-    ['ㄅ', '注音符号 ㄅ'], ['ㄆ', '注音符号 ㄆ'], ['ㄇ', '注音符号 ㄇ'], ['ㄈ', '注音符号 ㄈ'], ['ㄉ', '注音符号 ㄉ'], ['ㄊ', '注音符号 ㄊ'], ['ㄋ', '注音符号 ㄋ'], ['ㄌ', '注音符号 ㄌ'], ['ㄍ', '注音符号 ㄍ'], ['ㄎ', '注音符号 ㄎ'], ['ㄏ', '注音符号 ㄏ'], ['ㄐ', '注音符号 ㄐ'], ['ㄑ', '注音符号 ㄑ'], ['ㄒ', '注音符号 ㄒ'], ['ㄓ', '注音符号 ㄓ'], ['ㄔ', '注音符号 ㄔ'], ['ㄕ', '注音符号 ㄕ'], ['ㄖ', '注音符号 ㄖ']
-  ]),
-  createSymbolGroup('japanese', '日文', translateLine, [
-    ['あ', '平假名 a'], ['い', '平假名 i'], ['う', '平假名 u'], ['え', '平假名 e'], ['お', '平假名 o'], ['か', '平假名 ka'], ['き', '平假名 ki'], ['く', '平假名 ku'], ['け', '平假名 ke'], ['こ', '平假名 ko'], ['ア', '片假名 a'], ['イ', '片假名 i'], ['ウ', '片假名 u'], ['エ', '片假名 e'], ['オ', '片假名 o'], ['カ', '片假名 ka'], ['キ', '片假名 ki'], ['ク', '片假名 ku'], ['ケ', '片假名 ke'], ['コ', '片假名 ko']
-  ]),
-  createSymbolGroup('greek', '希腊文', omegaLine, [
-    ['Α', '希腊大写 Alpha'], ['Β', '希腊大写 Beta'], ['Γ', '希腊大写 Gamma'], ['Δ', '希腊大写 Delta'], ['Ε', '希腊大写 Epsilon'], ['Ζ', '希腊大写 Zeta'], ['Η', '希腊大写 Eta'], ['Θ', '希腊大写 Theta'], ['Λ', '希腊大写 Lambda'], ['Ω', '希腊大写 Omega'], ['α', '希腊小写 Alpha'], ['β', '希腊小写 Beta'], ['γ', '希腊小写 Gamma'], ['δ', '希腊小写 Delta'], ['ε', '希腊小写 Epsilon'], ['θ', '希腊小写 Theta'], ['λ', '希腊小写 Lambda'], ['ω', '希腊小写 Omega']
-  ]),
-  createSymbolGroup('cyrillic', '俄文字母', fontLine, [
-    ['А', '俄文大写 A'], ['Б', '俄文大写 Be'], ['В', '俄文大写 Ve'], ['Г', '俄文大写 Ge'], ['Д', '俄文大写 De'], ['Е', '俄文大写 Ie'], ['Ж', '俄文大写 Zhe'], ['З', '俄文大写 Ze'], ['И', '俄文大写 I'], ['Й', '俄文大写 Short I'], ['К', '俄文大写 Ka'], ['Л', '俄文大写 El'], ['а', '俄文小写 a'], ['б', '俄文小写 be'], ['в', '俄文小写 ve'], ['г', '俄文小写 ge'], ['д', '俄文小写 de'], ['ж', '俄文小写 zhe']
-  ]),
-  createSymbolGroup('radicals', '汉字偏旁', bookLine, [
-    ['一', '一部'], ['丨', '竖部'], ['丶', '点部'], ['丿', '撇部'], ['乙', '乙部'], ['亅', '亅部'], ['二', '二部'], ['亠', '亠部'], ['人', '人部'], ['儿', '儿部'], ['入', '入部'], ['八', '八部'], ['冂', '冂部'], ['冖', '冖部'], ['冫', '两点水'], ['几', '几部'], ['凵', '凵部'], ['刀', '刀部'], ['力', '力部'], ['勹', '勹部']
-  ])
-]
+const symbolGroups = reactive(symbolData.groups.map((group) => {
+  const subgroups = group.subgroups?.map((subgroup) => {
+    const items = subgroup.items.map(createSymbol)
+
+    return {
+      ...subgroup,
+      items,
+      layoutUnits: createCharacterLayoutUnits(items, subgroup.layout)
+    }
+  })
+  const items = subgroups?.length
+    ? subgroups.flatMap((subgroup) => subgroup.items)
+    : group.items.map(createSymbol)
+
+  return {
+    ...group,
+    iconName: group.icon,
+    icon: emojiLine,
+    items,
+    subgroups,
+    layoutUnits: subgroups?.some((subgroup) => subgroup.layout)
+      ? subgroups.flatMap((subgroup) => subgroup.layoutUnits)
+      : null
+  }
+}))
+
+const loadConfiguredCharacterIcons = async () => {
+  const iconConfigs = [
+    ...symbolData.groups.map((group) => ({
+      key: group.value,
+      path: group.icon,
+      scale: group.iconScale,
+      strokeScale: group.iconStrokeScale,
+      scaleX: group.iconScaleX,
+      scaleY: group.iconScaleY
+    })),
+    ...symbolData.emojiGroups.map((group) => ({
+      key: group.value,
+      path: group.icon,
+      scale: group.iconScale,
+      strokeScale: group.iconStrokeScale,
+      scaleX: group.iconScaleX,
+      scaleY: group.iconScaleY
+    }))
+  ]
+  const icons = await loadCharacterIcons(iconConfigs)
+
+  for (const [groupValue, icon] of Object.entries(icons)) {
+    characterIconState[groupValue] = icon
+
+    for (const group of symbolGroups) {
+      if (group.value === groupValue) {
+        group.icon = icon
+      }
+    }
+
+    for (const group of Object.values(emojiGroupConfig)) {
+      if (group.value === groupValue) {
+        group.icon = icon
+      }
+    }
+  }
+}
 
 const applyRecentCharacterState = (state) => {
   recentEmojiIds.value = state.emoji
@@ -622,7 +649,13 @@ const emojiByHexcode = computed(() =>
 )
 
 const symbolById = computed(() =>
-  new Map(symbolGroups.flatMap((group) => group.items).map((symbol) => [symbol.id, symbol]))
+  symbolGroups.flatMap((group) => group.items).reduce((map, symbol) => {
+    if (!map.has(symbol.id)) {
+      map.set(symbol.id, symbol)
+    }
+
+    return map
+  }, new Map())
 )
 
 const recentEmojiItems = computed(() =>
@@ -680,8 +713,8 @@ const emojiDataGroups = computed(() => [
 const symbolDataGroups = computed(() => [
   {
     value: 'recent',
-    label: '最近使用',
-    icon: timeLine,
+    label: getConfiguredGroupLabel('emoji', 'recent', '最近使用'),
+    icon: emojiGroupConfig.recent.icon,
     items: recentSymbolItems.value.slice(0, recentVisibleCount.value)
   },
   ...symbolGroups
@@ -691,14 +724,39 @@ const activeCharacterGroups = computed(() => {
   const section = emojiSectionMode.value
   const groups = section === 'emoji' ? emojiDataGroups.value : symbolDataGroups.value
 
-  return groups.map((group) => ({
-    ...group,
-    items: group.items.map((item, index) => ({
-      ...item,
-      sourceId: item.sourceId ?? item.id,
-      id: createInstanceId(section, group.value, index, item.sourceId ?? item.id)
-    }))
-  }))
+  return groups.map((group) => {
+    const items = group.items.map((item, index) => {
+      const sourceId = item.sourceId ?? item.id
+
+      return {
+        ...item,
+        sourceId,
+        id: createInstanceId(section, group.value, index, sourceId)
+      }
+    })
+    const itemBySourceItem = new Map(group.items.map((item, index) => [item, items[index]]))
+
+    return {
+      ...group,
+      label: getConfiguredGroupLabel(section, group.value, group.label),
+      items,
+      layoutUnits: group.layoutUnits?.map((unit) => unit.type === 'block'
+        ? {
+            ...unit,
+            items: unit.items.map((item) => itemBySourceItem.get(item)).filter(Boolean)
+          }
+        : {
+            ...unit,
+            item: itemBySourceItem.get(unit.item)
+          }),
+      subgroups: group.subgroups?.map((subgroup) => ({
+        ...subgroup,
+        items: subgroup.items
+          .map((item) => itemBySourceItem.get(item))
+          .filter(Boolean)
+      }))
+    }
+  })
 })
 
 const recentCategory = computed(() => {
@@ -799,12 +857,25 @@ const filteredEmojiGroups = computed(() => {
   }
 
   return activeCharacterGroups.value
-    .map((group) => ({
-      ...group,
-      items: group.value === 'recent'
-        ? group.items
-        : group.items.filter((emoji) => emoji.searchText.includes(value))
-    }))
+    .map((group) => {
+      const matches = (item) => group.value === 'recent' || item.searchText.includes(value)
+      const layoutUnits = group.layoutUnits
+        ? filterCharacterLayoutUnits(group.layoutUnits, matches)
+        : null
+      const items = layoutUnits
+        ? layoutUnits.flatMap((unit) => unit.type === 'block' ? unit.items : [unit.item])
+        : group.items.filter(matches)
+
+      return {
+        ...group,
+        items,
+        layoutUnits,
+        subgroups: group.subgroups?.map((subgroup) => ({
+          ...subgroup,
+          items: subgroup.items.filter(matches)
+        })).filter((subgroup) => subgroup.items.length > 0)
+      }
+    })
     .filter((group) => group.items.length > 0)
 })
 
@@ -838,16 +909,40 @@ const emojiRows = computed(() => {
       return rows
     }
 
-    for (let index = 0; index < group.items.length; index += emojiColumnCount.value) {
-      rows.push({
-        id: `${group.value}-row-${index}-${emojiColumnCount.value}`,
-        type: 'emoji',
-        value: group.value,
-        items: group.items.slice(index, index + emojiColumnCount.value),
-        offset,
-        height: EMOJI_ROW_HEIGHT
-      })
-      offset += EMOJI_ROW_HEIGHT
+    if (group.layoutUnits?.length) {
+      const layoutRows = createCharacterLayoutRows(group.layoutUnits, emojiColumnCount.value)
+
+      for (let index = 0; index < layoutRows.length; index += 1) {
+        rows.push({
+          id: `${group.value}-layout-row-${index}-${emojiColumnCount.value}`,
+          type: 'emoji',
+          value: group.value,
+          items: layoutRows[index],
+          offset,
+          height: EMOJI_ROW_HEIGHT
+        })
+        offset += EMOJI_ROW_HEIGHT
+      }
+
+      return rows
+    }
+
+    const subgroups = group.subgroups?.length
+      ? group.subgroups
+      : [{ value: group.value, items: group.items }]
+
+    for (const subgroup of subgroups) {
+      for (let index = 0; index < subgroup.items.length; index += emojiColumnCount.value) {
+        rows.push({
+          id: `${group.value}-${subgroup.value}-row-${index}-${emojiColumnCount.value}`,
+          type: 'emoji',
+          value: group.value,
+          items: subgroup.items.slice(index, index + emojiColumnCount.value),
+          offset,
+          height: EMOJI_ROW_HEIGHT
+        })
+        offset += EMOJI_ROW_HEIGHT
+      }
     }
 
     return rows
@@ -873,7 +968,9 @@ const emojiPositionById = computed(() => {
   const positions = new Map()
   emojiRows.value.forEach((row) => {
     if (row.type !== 'emoji') return
-    row.items.forEach((item, column) => positions.set(item.id, { row, column }))
+    row.items.forEach((item, column) => {
+      if (item) positions.set(item.id, { row, column })
+    })
   })
   return positions
 })
@@ -947,7 +1044,7 @@ const virtualEmojiRows = computed(() => {
 const visibleCharacterById = computed(() => {
   const entries = virtualEmojiRows.value
     .filter((row) => row.type === 'emoji')
-    .flatMap((row) => row.items.map((item) => [item.id, item]))
+    .flatMap((row) => row.items.filter(Boolean).map((item) => [item.id, item]))
 
   return new Map(entries)
 })
@@ -962,10 +1059,7 @@ const handleListScroll = () => {
       .find((row) => row.type === 'header' && row.offset <= scrollTop.value + 4)
 
     if (currentRow && !emojiNavigationTarget) {
-      window.clearTimeout(emojiCategoryFollowTimer)
-      emojiCategoryFollowTimer = window.setTimeout(() => {
-        if (!emojiNavigationTarget) activeEmojiCategory.value = currentRow.value
-      }, 90)
+      activeEmojiCategory.value = currentRow.value
     }
   }
 }
@@ -1054,6 +1148,7 @@ watch([activeTab, debouncedKeyword, emojiSectionMode], () => {
 
 onMounted(async () => {
   unlistenEmojiResources = emojiLoader.subscribe(syncEmojiResources)
+  void loadConfiguredCharacterIcons()
   applyRecentCharacterState(recentCharacterStore.prune(
     'symbol',
     symbolGroups.flatMap((group) => group.items).map((symbol) => symbol.id)
@@ -1258,7 +1353,6 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   window.clearTimeout(searchDebounceTimer)
   window.clearTimeout(searchEnterTimer)
-  window.clearTimeout(emojiCategoryFollowTimer)
   emojiKeyboardScroller.cancel()
   emojiLoader.cancelPendingPrewarm()
   window.removeEventListener('keydown', handleEditingKeydown, true)
@@ -1521,7 +1615,6 @@ const scrollToEmojiCategory = (category, scrollProfile = 'single') => {
 
 const cancelEmojiNavigation = () => {
   emojiNavigationTarget = null
-  window.clearTimeout(emojiCategoryFollowTimer)
   emojiKeyboardScroller.cancel()
   if (emojiNavigationFrame) {
     window.cancelAnimationFrame(emojiNavigationFrame)
@@ -1571,7 +1664,6 @@ const handleCharacterPointerMove = (event) => {
 
   selectedEmojiId.value = item.id
   emojiFocusRegion.value = 'grid'
-  activeEmojiCategory.value = emojiPositionById.value.get(item.id)?.row.value ?? activeEmojiCategory.value
 
   showCharacterTooltip({
     currentTarget: target,

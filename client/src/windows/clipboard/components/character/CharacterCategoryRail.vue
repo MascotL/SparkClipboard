@@ -91,10 +91,11 @@
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { createRetargetableScroller } from '@/lib/keyboard-scroll'
 import { clipboardTooltipCoordinator } from '@/lib/tooltip-coordinator'
 
 const props = defineProps({
@@ -141,6 +142,10 @@ const selectCategory = (value) => {
 }
 
 const categoryScrollerRef = ref(null)
+const categoryScroller = createRetargetableScroller(() => categoryScrollerRef.value, {
+  requestFrame: (callback) => window.requestAnimationFrame(callback),
+  cancelFrame: (frame) => window.cancelAnimationFrame(frame)
+})
 const showTopFade = ref(false)
 const showBottomFade = ref(false)
 
@@ -164,13 +169,32 @@ const scrollActiveCategoryIntoView = async () => {
   const selectorValue = window.CSS?.escape?.(props.activeCategory) ?? props.activeCategory
   const activeButton = scroller?.querySelector(`[data-category-value="${selectorValue}"]`)
 
-  activeButton?.scrollIntoView?.({
-    block: 'nearest',
-    inline: 'nearest'
-  })
+  if (activeButton) {
+    const scrollerRect = scroller.getBoundingClientRect()
+    const buttonRect = activeButton.getBoundingClientRect()
+    const top = scroller.scrollTop + buttonRect.top - scrollerRect.top
+    const bottom = top + activeButton.offsetHeight
+    const visibleTop = scroller.scrollTop
+    const visibleBottom = visibleTop + scroller.clientHeight
+    const target = top < visibleTop
+      ? top
+      : bottom > visibleBottom
+        ? bottom - scroller.clientHeight
+        : null
+
+    if (target !== null) {
+      categoryScroller.scrollTo(target, { responseMs: 72 })
+    } else {
+      categoryScroller.cancel()
+    }
+  }
   updateScrollFades()
 }
 
 watch(() => props.activeCategory, scrollActiveCategoryIntoView, { immediate: true })
 watch(() => props.categories, scrollActiveCategoryIntoView)
+
+onBeforeUnmount(() => {
+  categoryScroller.cancel()
+})
 </script>

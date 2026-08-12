@@ -12,16 +12,29 @@
   >
     <span class="emoji-tooltip-preview" :class="{ 'is-symbol': state.item.kind === 'symbol' }">
       {{ state.item.value }}
+      <svg
+        v-if="state.item.width === 'fullwidth' || state.item.width === 'halfwidth'"
+        class="emoji-tooltip-width-icon"
+        :class="`is-${state.item.width}`"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <circle v-if="state.item.width === 'fullwidth'" cx="12" cy="12" r="7" />
+        <path
+          v-else
+          d="M17.5 4.5A8.5 8.5 0 1 0 20 17.2A7.5 7.5 0 0 1 17.5 4.5Z"
+        />
+      </svg>
     </span>
     <span class="emoji-tooltip-copy">
-      <OverflowMarqueeText as="strong" :text="state.item.label" />
+      <OverflowMarqueeText as="strong" :text="displayLabel" />
       <OverflowMarqueeText as="small" :text="state.item.codepoint" />
     </span>
   </div>
 </template>
 
 <script setup>
-import { nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import OverflowMarqueeText from './OverflowMarqueeText.vue'
 import { clipboardTooltipCoordinator } from '@/lib/tooltip-coordinator'
 
@@ -42,8 +55,23 @@ const state = reactive({
   item: null
 })
 
+const displayLabel = computed(() => {
+  if (!state.item) {
+    return ''
+  }
+
+  const widthLabel = state.item.width === 'fullwidth'
+    ? '全'
+    : state.item.width === 'halfwidth'
+      ? '半'
+      : ''
+
+  return widthLabel ? `${state.item.label} (${widthLabel})` : state.item.label
+})
+
 const position = async (event) => {
   const gap = 8
+  const bottomPlacementThreshold = 70
   const viewportRect = props.boundaryEl?.getBoundingClientRect?.()
   const triggerY = event.currentTarget?.getBoundingClientRect?.().top ?? event.clientY
 
@@ -52,7 +80,7 @@ const position = async (event) => {
   }
 
   state.maxWidth = Math.max(96, viewportRect.width - gap * 2)
-  state.placement = triggerY > viewportRect.top + viewportRect.height * 0.58 ? 'top' : 'bottom'
+  state.placement = triggerY > viewportRect.bottom - bottomPlacementThreshold ? 'top' : 'bottom'
   state.x = viewportRect.left + gap
   state.y = state.placement === 'top' ? viewportRect.top + gap : viewportRect.bottom - 44
 
